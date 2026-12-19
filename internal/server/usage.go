@@ -197,16 +197,17 @@ type accountMember struct {
 }
 
 // sameAccount decides whether two agents on two machines work with the same
-// account: the same agent, the same account name (accountName, not empty),
-// the same kind of login (loginKind), and no window still running at t that
-// ends at another time in the two machines' own reports, seen close together
-// (usageDisagrees). A token from the environment names the account Claude
-// Code's config file holds, which may be an earlier sign-in's: such machines
-// are told apart by their windows only.
-func sameAccount(x, y accountMember, t int64) bool {
+// account: the same agent and the same account name (accountName, not empty).
+// An account is its address and nothing else: one subscription is one entry,
+// however each machine is signed in to it (a subscription, a token from the
+// environment) and whatever its machines report. Reports that disagree mean
+// that a machine names an account it doesn't work with (a token from the
+// environment names the account Claude Code's config file holds, which may be
+// an earlier sign-in's); that is the machine's error to mend, not a second
+// account, and the newest report is shown meanwhile.
+func sameAccount(x, y accountMember) bool {
 	name := accountName(x.b.Account)
-	return x.b.ID == y.b.ID && name != "" && name == accountName(y.b.Account) && loginKind(x.b.AuthText) == loginKind(y.b.AuthText) &&
-		!(x.has && y.has && usageDisagrees(x.own, y.own, t))
+	return x.b.ID == y.b.ID && name != "" && name == accountName(y.b.Account)
 }
 
 // accountName is what tells an account from another in what the runner
@@ -278,7 +279,7 @@ func agentAccounts(nodes []*Node, t int64) []AgentAccounts {
 				for i, g := range groups {
 					agrees := true
 					for _, y := range g {
-						agrees = agrees && sameAccount(x, y, t)
+						agrees = agrees && sameAccount(x, y)
 					}
 					if agrees {
 						groups[i], joined = append(g, x), true
@@ -324,9 +325,9 @@ func accountOf(g []accountMember, t int64) *AgentAccount {
 		Usage: []UsageWindow{}, Machines: []AccountMachine{}, Runs: []Run{}, Limits: []AccountLimit{}}
 	if name := accountName(a.Account); name == "" { // an account of its own
 		a.Key = first.b.ID + "-" + first.n.ID
-	} else { // stays when the plan or the wording of the login changes
+	} else { // stays when the plan or the login changes
 		h := fnv.New32a()
-		h.Write([]byte(name + "\x00" + loginKind(a.Auth)))
+		h.Write([]byte(name))
 		a.Key = fmt.Sprintf("%s-%08x", first.b.ID, h.Sum32())
 	}
 	var rep usageReport
@@ -370,21 +371,6 @@ func ownUsage(n *Node, b NodeBackend) (usageReport, bool) {
 	return rep, true
 }
 
-// usageDisagrees: a window running in both reports ends at another time,
-// in reports seen within usageCompareWithin of each other.
-func usageDisagrees(a, b usageReport, t int64) bool {
-	if math.Abs(float64(a.At-b.At)) > float64(usageCompareWithin.Milliseconds()) {
-		return false
-	}
-	for k, x := range a.Windows {
-		if y, ok := b.Windows[k]; ok && x.ResetsAt > t && y.ResetsAt > t &&
-			math.Abs(float64(x.ResetsAt-y.ResetsAt)) > float64(usageSameReset.Milliseconds()) {
-			return true
-		}
-	}
-	return false
-}
-
 // usageText says it without the bar: "32% used, 10 points below even use".
 func usageText(used, even float64) string {
 	d := math.Round(100*used - 100*even)
@@ -400,17 +386,3 @@ func usageText(used, even float64) string {
 	}
 	return fmt.Sprintf("%.0f%% used, at even use", 100*used)
 }
-
-// usageSameReset: two reports of a window whose ends lie further apart are of
-// two accounts. An account's windows are its own, on every machine, and
-// Claude reports their end in whole seconds of a fixed time; the margin
-// leaves room for a rounding on its side, not for another account.
-const usageSameReset = 5 * time.Minute
-
-// usageCompareWithin: only reports seen this close together are compared.
-// Machines that work on one account at the same time report within minutes
-// of each other, with every turn. A report much older than another may show a
-// window the provider has since reset early, and would split the account until
-// that window's old end, up to a week; joining two accounts that share a name
-// costs less (one set of bars, the newer).
-const usageCompareWithin = time.Hour

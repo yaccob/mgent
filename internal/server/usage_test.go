@@ -417,7 +417,6 @@ func TestUsageSharedByAccount(t *testing.T) {
 		{"two accounts", [2]string{"subscription", jane}, [2]string{"subscription", "joe@example.com"}},
 		{"the account unknown on one side", [2]string{"subscription", jane}, [2]string{env, ""}},
 		{"the account unknown on both sides", [2]string{env, ""}, [2]string{env, ""}},
-		{"the same name, another kind of login", [2]string{"subscription", jane}, [2]string{"API key", jane}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newUsageRig(t)
@@ -438,38 +437,30 @@ func TestUsageSharedByAccount(t *testing.T) {
 		})
 	}
 
-	// A machine whose own running window ends at another time is on another
-	// account, whatever its name says; in both directions.
+	// One name is one account, however the machines are signed in to it.
+	t.Run("the same name, another kind of login", func(t *testing.T) {
+		r := newUsageRig(t)
+		r.machine("n2", "API key", jane)
+		r.machine("n3", env, jane)
+		r.send("rc", rateEvent("allowed", week3(0.3)))
+		if a, b := r.labelsOn("n2", "claude"), r.labelsOn("n3", "claude"); a != "Week 30% by n1" || b != "Week 30% by n1" {
+			t.Fatalf("n2 %q, n3 %q", a, b)
+		}
+	})
+
+	// Reports that disagree don't make a second account: the machine that names
+	// an account it doesn't work with is wrong, and the newest report is shown.
 	t.Run("the same name, windows that disagree", func(t *testing.T) {
 		r := newUsageRig(t)
 		r.machine("n2", "subscription", jane)
 		r.send("rc", rateEvent("allowed", week3(0.3)))
-		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.6, 3*24*time.Hour+usageSameReset+time.Minute)))
-		if got := r.labels("claude"); got != "Week 30%" {
-			t.Fatalf("n1 after n2's newer report: %q", got)
+		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.6, 4*24*time.Hour)))
+		if a, b := r.labels("claude"), r.labelsOn("n2", "claude"); a != "Week 60% by n2" || b != "Week 60%" {
+			t.Fatalf("after n2's newer report: n1 %q, n2 %q", a, b)
 		}
 		r.send("rc", rateEvent("allowed", week3(0.31)))
-		if got := r.labelsOn("n2", "claude"); got != "Week 60%" {
-			t.Fatalf("n2 after n1's newer report: %q", got)
-		}
-		// Within the margin it is the same window.
-		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.32, 3*24*time.Hour+usageSameReset-time.Minute)))
-		if got := r.labels("claude"); got != "Week 32% by n2" {
-			t.Fatalf("a reset a little off: %q", got)
-		}
-	})
-
-	t.Run("a window that has ended disagrees with nothing", func(t *testing.T) {
-		r := newUsageRig(t)
-		r.machine("n2", "subscription", jane)
-		r.sendOn("n2", "cn2", rateEvent("allowed", window("five_hour", 0.7, 1500*time.Millisecond), week3(0.4)))
-		r.send("rc", rateEvent("allowed", window("five_hour", 0.1, 5*time.Hour), week3(0.42)))
-		if got := r.labelsOn("n2", "claude"); got != "Session 70%, Week 40%" {
-			t.Fatalf("while n2's own session runs: %q", got)
-		}
-		time.Sleep(time.Until(time.UnixMilli(r.shownOn("n2")["claude"][0].ResetsAt)) + 50*time.Millisecond)
-		if got := r.labelsOn("n2", "claude"); got != "Session 10% by n1, Week 42% by n1" {
-			t.Fatalf("once it ended: %q", got)
+		if a, b := r.labels("claude"), r.labelsOn("n2", "claude"); a != "Week 31%" || b != "Week 31% by n1" {
+			t.Fatalf("after n1's newer report: n1 %q, n2 %q", a, b)
 		}
 	})
 
@@ -480,11 +471,14 @@ func TestUsageSharedByAccount(t *testing.T) {
 		r.machine("n4", "subscription", jane)
 		r.send("rc", rateEvent("allowed", week3(0.3)))
 		r.sendOn("n2", "cn2", rateEvent("allowed", week3(0.33)))
-		r.sendOn("n3", "cn3", rateEvent("allowed", window("seven_day", 0.9, 4*24*time.Hour)))
-		if a, b, c := r.labels("claude"), r.labelsOn("n2", "claude"), r.labelsOn("n3", "claude"); a != "Week 33% by n2" || b != "Week 33%" || c != "Week 90%" {
-			t.Fatalf("n3 disagrees: n1 %q, n2 %q, n3 %q", a, b, c)
+		if a, b := r.labels("claude"), r.labelsOn("n2", "claude"); a != "Week 33% by n2" || b != "Week 33%" {
+			t.Fatalf("n1 %q, n2 %q", a, b)
 		}
-		if got := r.labelsOn("n4", "claude"); got != "Week 33% by n2" {
+		r.sendOn("n3", "cn3", rateEvent("allowed", window("seven_day", 0.9, 4*24*time.Hour)))
+		if a, b, c := r.labels("claude"), r.labelsOn("n2", "claude"), r.labelsOn("n3", "claude"); a != "Week 90% by n3" || b != "Week 90% by n3" || c != "Week 90%" {
+			t.Fatalf("n3 disagrees, still one account: n1 %q, n2 %q, n3 %q", a, b, c)
+		}
+		if got := r.labelsOn("n4", "claude"); got != "Week 90% by n3" {
 			t.Fatalf("n4 without a report of its own: %q", got)
 		}
 	})

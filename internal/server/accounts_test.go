@@ -102,13 +102,13 @@ func TestAgentAccounts(t *testing.T) {
 		r := newUsageRig(t)
 		r.machine("n2", "subscription", jane)
 		r.send("rc", rateEvent("allowed", week3(0.3)))
-		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.6, 3*24*time.Hour+usageSameReset+time.Minute)))
+		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.6, 4*24*time.Hour)))
 		o := r.overview(nil)
-		if got := o.entries("claude"); got != jane+"[n1]; "+jane+"[n2]" {
+		if got := o.entries("claude"); got != jane+"[n1 n2]" {
 			t.Fatalf("entries: %q", got)
 		}
 		a, b := o.accountOn("n1", "claude"), o.accountOn("n2", "claude")
-		if a == nil || b == nil || a.Key == b.Key || a.Usage[0].Used != 0.3 || b.Usage[0].Used != 0.6 {
+		if a == nil || b == nil || a.Key != b.Key || a.Usage[0].Used != 0.6 || a.Usage[0].From != "n2" {
 			t.Fatalf("n1 %+v, n2 %+v", a, b)
 		}
 	})
@@ -290,10 +290,10 @@ func TestAgentAccounts(t *testing.T) {
 		if len(accs) != 1 || machinesOf(accs[0]) != "n1 n2" || accs[0].Key != key || len(accs[0].Usage) != 1 {
 			t.Fatalf("after n1 reports the new plan: %q, key %s (was %s), %+v", o.entries("claude"), accs[0].Key, key, accs[0].Usage)
 		}
-		// Another kind of login is another account, however it is worded.
+		// Another kind of login is the same account: an account is its address.
 		r.machine("n3", "CLAUDE_CODE_OAUTH_TOKEN env", "Jane <jane@example.com> · Max")
-		if got := len(r.overview(nil).accounts("claude")); got != 2 {
-			t.Fatalf("with a token from the environment: %d entries", got)
+		if accs := r.overview(nil).accounts("claude"); len(accs) != 1 || machinesOf(accs[0]) != "n1 n2 n3" || accs[0].Key != key {
+			t.Fatalf("with a token from the environment: %q", r.overview(nil).entries("claude"))
 		}
 	})
 
@@ -305,7 +305,7 @@ func TestAgentAccounts(t *testing.T) {
 		var raw string
 		r.s.db.QueryRow(`SELECT backend_usage FROM nodes WHERE id='n1'`).Scan(&raw)
 		r.s.db.Exec(`UPDATE nodes SET backend_usage=? WHERE id='n1'`, strings.Replace(raw,
-			fmt.Sprintf(`"at":%d`, storedAt(raw)), fmt.Sprintf(`"at":%d`, now()-(usageCompareWithin+time.Minute).Milliseconds()), 1))
+			fmt.Sprintf(`"at":%d`, storedAt(raw)), fmt.Sprintf(`"at":%d`, now()-(time.Hour+time.Minute).Milliseconds()), 1))
 		r.sendOn("n2", "cn2", rateEvent("allowed", window("seven_day", 0.01, week)))
 		o := r.overview(nil)
 		if got := o.entries("claude"); got != jane+"[n1 n2]" {
