@@ -270,6 +270,7 @@ var loginHosts = map[string][]string{
 	"codex":   {"auth.openai.com"},
 	"copilot": {"github.com"},
 	"gemini":  {"accounts.google.com"},
+	"agy":     {"accounts.google.com"},
 }
 
 // isLoginURL: the human is sent to this address to sign in, so a

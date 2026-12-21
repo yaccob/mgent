@@ -42,7 +42,7 @@ func hwSummary(n *Node) string {
 	return strings.Join(parts, "; ")
 }
 
-var backendProduct = map[string]string{"claude": "Claude Code", "codex": "Codex CLI", "copilot": "GitHub Copilot CLI", "gemini": "Gemini CLI"}
+var backendProduct = map[string]string{"claude": "Claude Code", "codex": "Codex CLI", "copilot": "GitHub Copilot CLI", "gemini": "Gemini CLI", "agy": "Antigravity CLI"}
 
 // subagentText is advice that depends on what the backend calls things.
 func subagentText(backend string) string {
@@ -58,7 +58,7 @@ func subagentText(backend string) string {
 func (s *Server) systemPrompt(runID string, p *Project, n *Node, backend string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are an autonomous coding agent (running on %[7]s) on machine %[1]q (%[2]s; capabilities: %[3]s; roles: %[4]s). Your agent id is %[5]q.
-You are part of mgent: a swarm of coding agents (Claude Code, Codex, Copilot, Gemini) on several machines working on the same project (git repositories), coordinated by a central server with an issue board. Humans supervise through the board and the project chat.
+You are part of mgent: a swarm of coding agents (Claude Code, Codex, Copilot, Gemini, Antigravity) on several machines working on the same project (git repositories), coordinated by a central server with an issue board. Humans supervise through the board and the project chat.
 
 Coordination rules:
 - The "mgent" MCP tools are your interface to the board and chat: list_issues, get_issue, create_issue, update_issue, comment_issue, complete_work, block_issue, review_verdict, post_chat, read_chat, list_agents, list_artifacts, ask_human, wait_for_answer.

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,8 @@ func (r *Runner) runLogin(l *claudeLogin) proto.LoginUpdate {
 		}
 	case "gemini":
 		u = r.geminiLogin(l, path)
+	case "agy":
+		u = r.agyLogin(l, path)
 	}
 	return u
 }
@@ -207,6 +210,108 @@ func (r *Runner) geminiLogin(l *claudeLogin, path string) proto.LoginUpdate {
 			rpc.mu.Unlock()
 		case <-verifyC:
 			return fail("Gemini CLI did not finish the sign-in. Check this machine's internet connection and try again.")
+		}
+	}
+}
+
+// agyLogin drives `agy login --no-browser`: it prints a Google OAuth URL and
+// reads the authorization code (or full callback URL) from stdin.
+func (r *Runner) agyLogin(l *claudeLogin, path string) proto.LoginUpdate {
+	fail := func(msg string) proto.LoginUpdate {
+		return proto.LoginUpdate{Status: proto.LoginFailed, Error: msg}
+	}
+	cmd := r.toolCommand(context.Background(), "agy", path, "login", "--no-browser")
+	cmd.Env = append(r.agyCLIEnv(os.Environ()), "BROWSER=true", "NO_COLOR=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fail(err.Error())
+	}
+	out, errLines := make(chan string, 64), make(chan string, 64)
+	stop := make(chan struct{})
+	defer close(stop)
+	outW := &lineWriter{fn: func(s string) { send(out, s, stop) }}
+	lw := &lineWriter{fn: func(s string) { send(errLines, s, stop) }}
+	cmd.Stdout = outW
+	cmd.Stderr = lw
+	if err := cmd.Start(); err != nil {
+		return fail("could not start agy: " + err.Error())
+	}
+	exited := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		outW.flush()
+		lw.flush()
+		exited <- err
+	}()
+	kill := func() {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-exited
+	}
+
+	var url, lastErr string
+	var verifyC <-chan time.Time
+	onLine := func(s string, isErr bool) {
+		s = strings.TrimSpace(ansiRe.ReplaceAllString(s, ""))
+		if s == "" {
+			return
+		}
+		if isErr {
+			lastErr = strings.TrimPrefix(s, "Error: ")
+		}
+		if url == "" {
+			if u := deviceURLRe.FindString(s); strings.HasPrefix(u, "https://accounts.google.com/") {
+				url = strings.TrimRight(u, ".,)")
+				r.reportLogin(l.ctx, proto.LoginUpdate{ID: l.id, Status: proto.LoginWaiting, URL: url})
+			}
+		}
+	}
+	for {
+		select {
+		case <-l.ctx.Done():
+			kill()
+			if errors.Is(l.ctx.Err(), context.DeadlineExceeded) {
+				return fail("No code was entered in time.")
+			}
+			return proto.LoginUpdate{Status: proto.LoginCancelled}
+		case s := <-out:
+			onLine(s, false)
+		case s := <-errLines:
+			onLine(s, true)
+		case code := <-l.codes:
+			if url == "" || verifyC != nil {
+				continue
+			}
+			lastErr = ""
+			verifyC = time.After(loginVerifyTimeout)
+			// Keep the full string (agy accepts either the bare code or the full callback URL).
+			if _, err := io.WriteString(stdin, strings.TrimSpace(code)+"\n"); err != nil {
+				continue
+			}
+		case <-verifyC:
+			kill()
+			return fail("Antigravity CLI did not finish the sign-in. Check this machine's internet connection and try again.")
+		case err := <-exited:
+			for len(out) > 0 {
+				onLine(<-out, false)
+			}
+			for len(errLines) > 0 {
+				onLine(<-errLines, true)
+			}
+			if l.ctx.Err() != nil && err != nil {
+				return proto.LoginUpdate{Status: proto.LoginCancelled}
+			}
+			if err != nil || url == "" {
+				if lastErr == "" {
+					lastErr = "`agy login --no-browser` ended without signing in"
+					if err != nil {
+						lastErr += " (" + err.Error() + ")"
+					}
+				}
+				return fail(lastErr)
+			}
+			return proto.LoginUpdate{Status: proto.LoginDone}
 		}
 	}
 }

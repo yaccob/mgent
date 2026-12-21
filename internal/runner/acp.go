@@ -10,11 +10,13 @@ import (
 )
 
 // acpBackend drives CLIs that speak the Agent Client Protocol (Copilot,
-// Gemini). They cannot take a message into a running turn: a second prompt
-// cancels the first one, so messages wait for the turn to end.
+// Gemini, Antigravity). They cannot take a message into a running turn: a
+// second prompt cancels the first one, so messages wait for the turn to end.
 type acpBackend struct {
 	name string
-	args func(model string) []string
+	args func(r *Runner, model string) []string
+	// setModel: select the model through ACP session/set_model instead of a CLI flag.
+	setModel bool
 	// maxWait is how long one call of our MCP tools may block before the CLI gives up on it.
 	maxWait time.Duration
 }
@@ -24,7 +26,7 @@ func (b acpBackend) id() string { return b.name }
 var backends = map[string]backend{
 	"claude": claudeBackend{},
 	"codex":  codexBackend{},
-	"copilot": acpBackend{name: "copilot", maxWait: 90 * time.Second, args: func(model string) []string {
+	"copilot": acpBackend{name: "copilot", maxWait: 90 * time.Second, args: func(_ *Runner, model string) []string {
 		// Its built-in GitHub tools would act with the GitHub account that pays for Copilot.
 		args := []string{"--acp", "--allow-all", "--no-auto-update", "--disable-builtin-mcps"}
 		if model != "" {
@@ -32,10 +34,19 @@ var backends = map[string]backend{
 		}
 		return args
 	}},
-	"gemini": acpBackend{name: "gemini", maxWait: 9 * time.Minute, args: func(model string) []string {
+	"gemini": acpBackend{name: "gemini", maxWait: 9 * time.Minute, args: func(_ *Runner, model string) []string {
 		args := []string{"--acp", "--skip-trust", "--approval-mode", "yolo"}
 		if model != "" {
 			args = append(args, "--model", model)
+		}
+		return args
+	}},
+	"agy": acpBackend{name: "agy", maxWait: 9 * time.Minute, setModel: true, args: func(r *Runner, _ string) []string {
+		args := []string{"acp", "--dangerously-skip-permissions", "--disable-telemetry"}
+		if r != nil && !r.backendConfig("agy").Existing {
+			dir := filepath.Join(r.toolHome("agy"), ".gemini")
+			os.MkdirAll(dir, 0o700)
+			args = append(args, "--gemini-dir", dir)
 		}
 		return args
 	}},
@@ -69,7 +80,7 @@ func (b acpBackend) run(s *session, messages []string) error {
 	if b.name == "gemini" {
 		s.r.geminiSettings()
 	}
-	p, err := s.startAgent(b.name, b.args(s.a.Model)...)
+	p, err := s.startAgent(b.name, b.args(s.r, s.a.Model)...)
 	if err != nil {
 		return err
 	}
@@ -123,6 +134,11 @@ func (b acpBackend) run(s *session, messages []string) error {
 		if sess.ID != "" {
 			s.sessionID = sess.ID
 		}
+		if b.setModel && s.a.Model != "" {
+			if err := p.rpc.call("session/set_model", map[string]any{"sessionId": s.sessionID, "modelId": s.a.Model}, nil); err != nil {
+				return rpcFailure(b.name+" session/set_model", err)
+			}
+		}
 		model := s.a.Model
 		if model == "" {
 			model = sess.Models.Current
@@ -156,6 +172,9 @@ func (b acpBackend) run(s *session, messages []string) error {
 					msg = "the turn ended: " + res.StopReason
 				}
 				p.turnEnd(msg, res.Usage)
+			}
+			if b.name == "agy" && !s.isCancelled() {
+				s.r.refreshAgyUsage(s)
 			}
 			q := p.take(true)
 			if len(q) == 0 || s.isCancelled() {
@@ -208,7 +227,13 @@ func acpTool(u acpUpdate, blocks []acpBlock) (string, map[string]any) {
 	if in == nil {
 		in = map[string]any{}
 	}
+	if t, ok := strings.CutPrefix(u.Title, "mcp__mgent__"); ok {
+		return "mcp__mgent__" + t, in
+	}
 	if t, ok := strings.CutPrefix(u.Title, "mgent-"); ok { // Copilot: server-tool
+		return "mcp__mgent__" + t, in
+	}
+	if t, ok := strings.CutPrefix(u.Title, "mgent/"); ok {
 		return "mcp__mgent__" + t, in
 	}
 	if t, ok := strings.CutPrefix(u.CallID, "mcp_mgent_"); ok { // Gemini: in the call id

@@ -48,18 +48,23 @@ var tools = map[string]toolSpec{
 			"GOOGLE_GENAI_USE_GCA", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_CLI_USE_COMPUTE_ADC"},
 		set:     []string{"NO_BROWSER=true", "GEMINI_CLI_NO_RELAUNCH=true"},
 		isolate: func(string) []string { return []string{"GEMINI_FORCE_FILE_STORAGE=true"} }},
+	"agy": {id: "agy", label: "Antigravity", bin: "agy",
+		strip: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_ACCESS_TOKEN", "AGY_ADC_AUTH"},
+		set:   []string{"NO_BROWSER=true", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}},
 }
 
 // toolbox is the runner's view of the agent CLIs.
 type toolbox struct {
-	mu         sync.Mutex
-	cfg        map[string]proto.BackendConfig // nil until a server sent one
-	info       map[string]proto.BackendInfo
-	stale      bool // the server does not know info yet
-	installing map[string]bool
-	failed     map[string]installFailure // by id@version
-	models     map[string]modelList
-	listing    map[string]bool
+	mu            sync.Mutex
+	cfg           map[string]proto.BackendConfig // nil until a server sent one
+	info          map[string]proto.BackendInfo
+	stale         bool // the server does not know info yet
+	installing    map[string]bool
+	failed        map[string]installFailure // by id@version
+	models        map[string]modelList
+	listing       map[string]bool
+	usage         map[string]usageCache
+	fetchingUsage map[string]bool
 }
 
 type installFailure struct {
@@ -69,7 +74,8 @@ type installFailure struct {
 
 func newToolbox() *toolbox {
 	return &toolbox{info: map[string]proto.BackendInfo{}, installing: map[string]bool{}, failed: map[string]installFailure{},
-		models: map[string]modelList{}, listing: map[string]bool{}}
+		models: map[string]modelList{}, listing: map[string]bool{},
+		usage: map[string]usageCache{}, fetchingUsage: map[string]bool{}}
 }
 
 func (r *Runner) backendConfig(id string) proto.BackendConfig {
@@ -94,10 +100,13 @@ func (r *Runner) toolHome(id string) string { return filepath.Join(r.cfg.WorkDir
 func (r *Runner) toolEnv(id string, base []string) []string {
 	t := tools[id]
 	env := append([]string{}, base...)
-	if t.homeEnv != "" && !r.backendConfig(id).Existing {
+	if !r.backendConfig(id).Existing && (t.homeEnv != "" || len(t.strip) > 0 || t.isolate != nil) {
 		home := r.toolHome(id)
 		os.MkdirAll(home, 0o700)
-		drop := map[string]bool{t.homeEnv: true}
+		drop := map[string]bool{}
+		if t.homeEnv != "" {
+			drop[t.homeEnv] = true
+		}
 		for _, k := range t.strip {
 			drop[k] = true
 		}
@@ -107,12 +116,34 @@ func (r *Runner) toolEnv(id string, base []string) []string {
 				env = append(env, kv)
 			}
 		}
-		env = append(env, t.homeEnv+"="+home)
+		if t.homeEnv != "" {
+			env = append(env, t.homeEnv+"="+home)
+		}
 		if t.isolate != nil {
 			env = append(env, t.isolate(home)...)
 		}
 	}
 	return append(env, t.set...)
+}
+
+// agyCLIEnv isolates `agy` subcommands that lack --gemini-dir (login, usage)
+// by pointing HOME at agy's private directory when Existing is off. ACP
+// sessions keep the real HOME so agent shell commands (git, cargo, ssh) work
+// and pass --gemini-dir instead.
+func (r *Runner) agyCLIEnv(base []string) []string {
+	env := r.toolEnv("agy", base)
+	if r.backendConfig("agy").Existing {
+		return env
+	}
+	home := r.toolHome("agy")
+	os.MkdirAll(home, 0o700)
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k != "HOME" {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "HOME="+home)
 }
 
 // toolCommand is a command line of the CLI outside of sessions.
@@ -188,6 +219,9 @@ func (r *Runner) inspectTool(id string) proto.BackendInfo {
 	}
 	in.Auth, in.AuthText, in.Account = r.authState(tools[id], in.Path)
 	in.Models = r.knownModels(in)
+	if id == "agy" {
+		in.Usage = r.knownUsage(in)
+	}
 	return in
 }
 
@@ -301,6 +335,8 @@ func (r *Runner) authState(t toolSpec, path string) (state, text, account string
 		return copilotAuthState(r, t, path)
 	case "gemini":
 		return geminiAuthState(r, t, path)
+	case "agy":
+		return agyAuthState(r, t, path)
 	}
 	return claudeAuthState(r, t, path)
 }
@@ -378,4 +414,44 @@ func geminiAuthState(r *Runner, t toolSpec, path string) (string, string, string
 		}
 	}
 	return proto.AuthNone, "not signed in", ""
+}
+
+// agyAuthState checks `agy login --status`, which exits 0 when signed in and
+// prints e.g. "Signed in as user@example.com (Google OAuth).".
+func agyAuthState(r *Runner, t toolSpec, path string) (string, string, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := r.toolCommand(ctx, t.id, path, "login", "--status")
+	cmd.Env = r.agyCLIEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return proto.AuthUnknown, "", ""
+	}
+	if err != nil {
+		return proto.AuthNone, "not signed in", ""
+	}
+	authText, account := parseAgyLoginStatus(string(out))
+	return proto.AuthOK, authText, account
+}
+
+func parseAgyLoginStatus(out string) (authText, account string) {
+	authText = "signed in"
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(line, "Signed in as ")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSuffix(strings.TrimSpace(rest), ".")
+		if i := strings.LastIndex(rest, " ("); i > 0 && strings.HasSuffix(rest, ")") {
+			account = strings.TrimSpace(rest[:i])
+			if m := strings.TrimSpace(rest[i+2 : len(rest)-1]); m != "" {
+				authText = m
+			}
+		} else {
+			account = rest
+		}
+		return authText, account
+	}
+	return authText, account
 }

@@ -107,6 +107,10 @@ func fakeCodex() {
 
 // fakeACP replays history on load and finishes a prompt after a while.
 func fakeACP() {
+	if len(os.Args) > 1 && os.Args[1] == "usage" {
+		os.Stdout.WriteString(`{"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","remaining_fraction":0.8,"reset_time":"2099-01-01T05:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.9,"reset_time":"2099-01-07T00:00:00Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-5h","remaining_fraction":1},{"id":"3p-weekly","remaining_fraction":1}]}]}}}` + "\n")
+		return
+	}
 	update := func(send func(fakeMsg), u map[string]any) {
 		send(fakeMsg{Method: "session/update", Params: map[string]any{"sessionId": "s1", "update": u}})
 	}
@@ -114,6 +118,7 @@ func fakeACP() {
 		return map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": t}}
 	}
 	busy := make(chan bool, 1)
+	selectedModel := ""
 	fakeLoop(func(m fakeMsg, send func(fakeMsg)) {
 		switch m.Method {
 		case "initialize":
@@ -122,6 +127,9 @@ func fakeACP() {
 			send(fakeMsg{ID: m.ID, Result: map[string]any{"sessionId": "s1", "models": map[string]any{"currentModelId": "m1"}}})
 		case "session/load":
 			update(send, chunk("OLD HISTORY"))
+			send(fakeMsg{ID: m.ID, Result: map[string]any{}})
+		case "session/set_model":
+			selectedModel, _ = m.Params["modelId"].(string)
 			send(fakeMsg{ID: m.ID, Result: map[string]any{}})
 		case "session/prompt":
 			select {
@@ -136,6 +144,9 @@ func fakeACP() {
 				time.Sleep(700 * time.Millisecond)
 				if strings.Contains(text, "RULES") {
 					update(send, chunk("got the rules; "))
+				}
+				if selectedModel != "" {
+					update(send, chunk("model="+selectedModel+"; "))
 				}
 				update(send, chunk("done"))
 				<-busy

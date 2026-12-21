@@ -24,7 +24,7 @@ var toolVersions = map[string]string{
 	"gemini":  "0.71.1",
 }
 
-var backendLabels = map[string]string{"claude": "Claude", "codex": "Codex", "copilot": "Copilot", "gemini": "Gemini"}
+var backendLabels = map[string]string{"claude": "Claude", "codex": "Codex", "copilot": "Copilot", "gemini": "Gemini", "agy": "Antigravity"}
 
 var toolVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
@@ -152,6 +152,11 @@ func (s *Server) storeBackends(nodeID string, in []proto.BackendInfo) {
 	for _, b := range in {
 		if b.ID == "claude" && b.AuthText != "" {
 			s.db.Exec(`UPDATE nodes SET claude_path=?, claude_version=?, claude_auth=?, claude_account=? WHERE id=?`, b.Path, b.Version, b.AuthText, b.Account, nodeID)
+		}
+		if len(b.Usage) > 0 {
+			if u := usageFromInfo(b.ID, b.Usage); u != nil {
+				s.noteUsage(nodeID, b.ID, u)
+			}
 		}
 	}
 }

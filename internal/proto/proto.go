@@ -92,7 +92,7 @@ type RegisterResponse struct {
 }
 
 // The agent CLIs a session can run on, in order of preference.
-var BackendIDs = []string{"claude", "codex", "copilot", "gemini"}
+var BackendIDs = []string{"claude", "codex", "copilot", "gemini", "agy"}
 
 // What a runner knows about the login of a backend.
 const (
@@ -114,6 +114,14 @@ type BackendInfo struct {
 	Error       string `json:"error,omitempty"` // why it could not be installed
 	// Models the CLI offers with its current login (nil: not known).
 	Models []ModelInfo `json:"models,omitempty"`
+	// Usage is the last quota snapshot reported directly by the runner (e.g. `agy usage --json`).
+	Usage map[string]UsageWindowInfo `json:"usage,omitempty"`
+}
+
+// UsageWindowInfo is one quota window reported by a runner for an agent CLI.
+type UsageWindowInfo struct {
+	Used     float64 `json:"used"`                // share of the window's limit used (0..1+)
+	ResetsAt int64   `json:"resets_at,omitempty"` // unix ms, or 0 if window has not started yet
 }
 
 // ModelInfo is a model an agent CLI offers.
@@ -310,7 +318,7 @@ var Tools = []Tool{
 			"requires":   strs,
 			"depends_on": nums,
 			"status":     desc(str, "todo (default, immediately claimable) or backlog"),
-			"model":      desc(str, "Optional agent and model for this issue's sessions: an agent (claude, codex, copilot, gemini), optionally with a model (claude:opus), or several in order of preference (claude:sonnet, codex); a plain model name means Claude. Only choose one when the issue needs it (an agent no machine has leaves the issue waiting). Omit to use the project default."),
+			"model":      desc(str, "Optional agent and model for this issue's sessions: an agent (claude, codex, copilot, gemini, agy), optionally with a model (claude:opus), or several in order of preference (claude:sonnet, codex); a plain model name means Claude. Only choose one when the issue needs it (an agent no machine has leaves the issue waiting). Omit to use the project default."),
 		}, "title")},
 	{"update_issue", "Update fields of an issue (title, body, priority, labels, requires, depends_on, status). Agents may only change the status of issues nobody is working on, and only between backlog, todo and blocked (e.g. promote backlog → todo).",
 		obj(map[string]any{"number": num, "title": str, "body": str, "priority": str, "labels": strs, "requires": strs, "depends_on": nums, "status": str, "model": str}, "number")},

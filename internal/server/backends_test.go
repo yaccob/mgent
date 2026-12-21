@@ -229,3 +229,19 @@ func TestModelFor(t *testing.T) {
 		t.Error(m)
 	}
 }
+
+func TestAgyBackend(t *testing.T) {
+	got := parseAgents("agy:gemini-4-neon-high, claude:opus")
+	if len(got) != 2 || got[0] != (agentChoice{"agy", "gemini-4-neon-high"}) || got[1] != (agentChoice{"claude", "opus"}) {
+		t.Fatalf("parseAgents: %+v", got)
+	}
+	if !isLoginURL("agy", "https://accounts.google.com/o/oauth2/auth?client_id=x") {
+		t.Fatal("rejected valid agy Google OAuth URL")
+	}
+	if isLoginURL("agy", "https://evil.example.com/auth") {
+		t.Fatal("accepted invalid agy login host")
+	}
+	if m, err := cleanModels(map[string]string{"agy": "gemini-4-neon-high"}); err != nil || m["agy"] != "gemini-4-neon-high" {
+		t.Fatalf("cleanModels: %v %v", m, err)
+	}
+}

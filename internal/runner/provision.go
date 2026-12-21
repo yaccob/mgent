@@ -82,6 +82,8 @@ func toolPackage(id, version string) (pkg, ver string, err error) {
 		return "@github/copilot-" + plat, version, nil
 	case "gemini":
 		return "@google/gemini-cli", version, nil
+	case "agy":
+		return "", "", errors.New("Antigravity CLI (agy) is not installed from npm; install it on the machine")
 	}
 	return "", "", fmt.Errorf("unknown backend %q", id)
 }

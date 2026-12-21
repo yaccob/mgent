@@ -85,7 +85,7 @@ func (r *Runner) listModels(id, path string) ([]proto.ModelInfo, error) {
 	case "codex":
 		args = []string{"app-server"}
 	default:
-		args = backends[id].(acpBackend).args("")
+		args = backends[id].(acpBackend).args(r, "")
 	}
 	cmd := r.toolCommand(ctx, id, path, args...)
 	cmd.Dir = filepath.Join(r.cfg.WorkDir, "agents", "empty") // nothing to look at, nothing to trust

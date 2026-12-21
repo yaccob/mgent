@@ -330,7 +330,7 @@ function agentMessageBox(runId, onSent, slug) {
 }
 // ---------- agents & models ----------
 // An agent spec lists agents in order of preference: "claude:opus, codex, *". A plain model name means Claude.
-const AGENTS = { claude: "Claude", codex: "Codex", copilot: "Copilot", gemini: "Gemini" };
+const AGENTS = { claude: "Claude", codex: "Codex", copilot: "Copilot", gemini: "Gemini", agy: "Antigravity" };
 // The models an agent offers, as its CLIs on the machines report them (they depend on version and account).
 function knownModels(agent) {
   const out = new Map();
@@ -1907,11 +1907,11 @@ function machinesView() {
           "Model: what each agent uses when neither the issue, the project nor the machine names one. The lists are what the machines' CLIs offer with their logins."),
         h("div", { class: "agent-models" }, h("span"), h("span", { class: "hint" }, "version"), h("span", { class: "hint" }, "default model"),
           Object.entries(toolSettings).map(([id, t]) => [h("span", null, t.label),
-            h("input", { value: t.version === t.default ? "" : t.version, placeholder: t.default, style: { width: "110px" }, onchange: e => {
+            t.default ? h("input", { value: t.version === t.default ? "" : t.version, placeholder: t.default, style: { width: "110px" }, onchange: e => {
               const v = Object.fromEntries(Object.entries(toolSettings).map(([k, x]) => [k, x.version === x.default ? "" : x.version]));
               v[id] = e.target.value.trim();
               api("PUT", "/api/settings/tools", v).then(x => { toolSettings = x; toast("Saved"); render(true); }).catch(() => loadTools());
-            } }),
+            } }) : h("span", { class: "hint" }, "pre-installed"),
             modelSelect(id, t.model, m => {
               const v = Object.fromEntries(Object.entries(toolSettings).map(([k, x]) => [k, x.model || ""]));
               v[id] = m;
@@ -2262,6 +2262,7 @@ function tokenCreatedModal(r) {
     snippet("Claude Code", `claude mcp add --transport http -s user mgent ${url} --header "Authorization: Bearer ${tok}"`),
     snippet("Codex (keeps the token in an environment variable)", `export MGENT_TOKEN=${tok}\ncodex mcp add mgent --url ${url} --bearer-token-env-var MGENT_TOKEN`),
     snippet("Gemini CLI", `gemini mcp add -s user -t http -H "Authorization: Bearer ${tok}" mgent ${url}`),
+    snippet("Antigravity CLI (agy)", `agy mcp add --header "Authorization: Bearer ${tok}" mgent ${url}`),
     snippet("Other MCP clients", `URL: ${url}  (streamable HTTP)\nHeader: Authorization: Bearer ${tok}`),
     snippet("git (any username, the token as the password)", `git clone ${r.server}/git/<project>.git`)),
     close => [h("button", { class: "btn primary", onclick: close }, "Done")]);
@@ -2304,10 +2305,10 @@ function usageBlock(a) {
     const pct = Math.min(100, 100 * w.used);
     return h("div", { class: "meter usage", role: "meter", "aria-label": w.label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pct), "aria-valuetext": w.text, title: `seen ${ago(w.at)} on ${w.from}` },
       h("span", { class: "ml" }, w.label),
-      h("span", { class: "bar" }, h("span", { class: "fill " + (pct >= 90 ? "bad" : w.used > w.even ? "warn" : "ok"), style: { width: pct + "%" } }),
-        h("span", { class: "even", style: { left: 100 * w.even + "%" } })),
+      h("span", { class: "bar" }, h("span", { class: "fill " + (pct >= 90 ? "bad" : (w.resets_at && w.used > w.even) ? "warn" : "ok"), style: { width: pct + "%" } }),
+        w.resets_at ? h("span", { class: "even", style: { left: 100 * w.even + "%" } }) : null),
       h("span", { class: "mv" }, Math.round(100 * w.used) + "%"),
-      h("span", { class: "hint" }, `${w.text} · resets ${whenText(new Date(w.resets_at))}`));
+      h("span", { class: "hint" }, w.resets_at ? `${w.text} · resets ${whenText(new Date(w.resets_at))}` : w.text));
   }));
 }
 const whenText = t => t - Date.now() < 86400e3 ? t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })

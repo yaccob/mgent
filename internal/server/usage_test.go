@@ -543,3 +543,43 @@ func TestUsageSharedByAccount(t *testing.T) {
 		}
 	})
 }
+
+func TestAgyUsageAllFourWindows(t *testing.T) {
+	r := newUsageRig(t)
+	r.s.db.Exec(`UPDATE nodes SET backend_cfg='{"agy":{"enabled":true}}' WHERE id='n1'`)
+	reset5h := now() + int64(3*time.Hour/time.Millisecond)
+	resetWk := now() + int64(5*24*time.Hour/time.Millisecond)
+	r.s.storeBackends("n1", []proto.BackendInfo{
+		{
+			ID: "agy", Path: "/usr/local/bin/agy", Auth: proto.AuthOK,
+			AuthText: "Google OAuth", Account: "user@example.com",
+			Usage: map[string]proto.UsageWindowInfo{
+				"gemini-5h":     {Used: 0.12, ResetsAt: reset5h},
+				"gemini-weekly": {Used: 0.04, ResetsAt: resetWk},
+				"3p-5h":         {Used: 0, ResetsAt: 0},
+				"3p-weekly":     {Used: 0, ResetsAt: 0},
+			},
+		},
+	})
+	ws := r.shown()["agy"]
+	if len(ws) != 4 {
+		t.Fatalf("want 4 agy usage windows, got %d: %+v", len(ws), ws)
+	}
+	wantLabels := []string{"Gemini 5h", "Gemini Week", "Claude/GPT 5h", "Claude/GPT Week"}
+	for i, want := range wantLabels {
+		if ws[i].Label != want {
+			t.Fatalf("window %d: got %q, want %q", i, ws[i].Label, want)
+		}
+	}
+	if ws[2].ResetsAt != 0 || ws[2].Text != "0% used" || ws[3].ResetsAt != 0 || ws[3].Text != "0% used" {
+		t.Fatalf("unused 3p windows: %+v %+v", ws[2], ws[3])
+	}
+
+	// Updating via a relayed rate_limit_event on an agy run updates the bars too.
+	r.s.insertRun("ra", 1, nil, "n1", "work", &proto.Assignment{Backend: "agy"}, nil)
+	r.send("ra", fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"gemini-5h":{"utilization":0.42,"resetsAt":%d},"gemini-weekly":{"utilization":0.10,"resetsAt":%d},"3p-5h":{"utilization":0.15,"resetsAt":%d},"3p-weekly":{"utilization":0.02,"resetsAt":%d}}}}`, reset5h, resetWk, reset5h, resetWk))
+	ws = r.shown()["agy"]
+	if len(ws) != 4 || math.Abs(ws[0].Used-0.42) > 1e-6 || math.Abs(ws[2].Used-0.15) > 1e-6 {
+		t.Fatalf("after event: %+v", ws)
+	}
+}

@@ -25,7 +25,15 @@ import (
 var usageWindows = map[string][]struct {
 	kind, label string
 	length      time.Duration
-}{"claude": {{"five_hour", "Session", 5 * time.Hour}, {"seven_day", "Week", 7 * 24 * time.Hour}}}
+}{
+	"claude": {{"five_hour", "Session", 5 * time.Hour}, {"seven_day", "Week", 7 * 24 * time.Hour}},
+	"agy": {
+		{"gemini-5h", "Gemini 5h", 5 * time.Hour},
+		{"gemini-weekly", "Gemini Week", 7 * 24 * time.Hour},
+		{"3p-5h", "Claude/GPT 5h", 5 * time.Hour},
+		{"3p-weekly", "Claude/GPT Week", 7 * 24 * time.Hour},
+	},
+}
 
 // UsageWindow is one bar on the Agent accounts page.
 type UsageWindow struct {
@@ -52,8 +60,15 @@ type usageSeen struct {
 }
 
 // usageFromEvent reads the windows a relayed event reports, or nil.
-func usageFromEvent(typ string, data []byte) map[string]usageSeen {
+func usageFromEvent(backend, typ string, data []byte) map[string]usageSeen {
 	if typ != "rate_limit_event" {
+		return nil
+	}
+	if backend == "" {
+		backend = "claude"
+	}
+	defs := usageWindows[backend]
+	if len(defs) == 0 {
 		return nil
 	}
 	var ev struct {
@@ -68,10 +83,43 @@ func usageFromEvent(typ string, data []byte) map[string]usageSeen {
 		return nil
 	}
 	out := map[string]usageSeen{}
-	for _, w := range usageWindows["claude"] {
-		if in, ok := ev.Info.Windows[w.kind]; ok && in.Utilization != nil && in.ResetsAt > 0 {
-			out[w.kind] = usageSeen{Used: *in.Utilization, ResetsAt: secsOrMs(in.ResetsAt)}
+	for _, w := range defs {
+		in, ok := ev.Info.Windows[w.kind]
+		if !ok || in.Utilization == nil {
+			continue
 		}
+		if backend == "claude" && in.ResetsAt <= 0 {
+			continue
+		}
+		var reset int64
+		if in.ResetsAt > 0 {
+			reset = secsOrMs(in.ResetsAt)
+		}
+		out[w.kind] = usageSeen{Used: *in.Utilization, ResetsAt: reset}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// usageFromInfo converts quota windows reported in proto.BackendInfo.Usage.
+func usageFromInfo(backend string, in map[string]proto.UsageWindowInfo) map[string]usageSeen {
+	defs := usageWindows[backend]
+	if len(defs) == 0 || len(in) == 0 {
+		return nil
+	}
+	out := map[string]usageSeen{}
+	for _, w := range defs {
+		v, ok := in[w.kind]
+		if !ok {
+			continue
+		}
+		var reset int64
+		if v.ResetsAt > 0 {
+			reset = secsOrMs(v.ResetsAt)
+		}
+		out[w.kind] = usageSeen{Used: v.Used, ResetsAt: reset}
 	}
 	if len(out) == 0 {
 		return nil
@@ -86,7 +134,7 @@ func (s *Server) noteUsage(nodeID, backend string, windows map[string]usageSeen)
 	}
 	rep := usageReport{Windows: windows, At: now()}
 	for k, w := range windows {
-		if w.ResetsAt <= rep.At { // reported after its reset: nothing to show
+		if w.ResetsAt > 0 && w.ResetsAt <= rep.At { // reported after its reset: nothing to show
 			delete(windows, k)
 		}
 	}
@@ -349,7 +397,12 @@ func accountOf(g []accountMember, t int64) *AgentAccount {
 	}
 	for _, w := range usageWindows[a.Agent] {
 		seen, ok := rep.Windows[w.kind]
-		if !ok || seen.ResetsAt <= t {
+		if !ok || (seen.ResetsAt > 0 && seen.ResetsAt <= t) {
+			continue
+		}
+		if seen.ResetsAt == 0 {
+			a.Usage = append(a.Usage, UsageWindow{Label: w.label, Used: seen.Used, Even: 0,
+				ResetsAt: 0, At: rep.At, Text: fmt.Sprintf("%.0f%% used", 100*seen.Used), From: from})
 			continue
 		}
 		even := math.Max(0, math.Min(1, 1-float64(seen.ResetsAt-t)/float64(w.length.Milliseconds())))
