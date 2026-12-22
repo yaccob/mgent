@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"mgent/internal/server"
 )
@@ -15,6 +17,14 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func atoi(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		log.Fatalf("not a number: %q", s)
+	}
+	return n
 }
 
 func main() {
@@ -30,6 +40,7 @@ func main() {
 	dnsProv := fs.String("dns-provider", env("MC_DNS_PROVIDER", ""), `get certificates via the DNS challenge (any port works): "cloudflare" or "ionos"`)
 	dnsKey := fs.String("dns-api-key", env("MC_DNS_API_KEY", ""), "DNS provider API key (Cloudflare: API token; IONOS: prefix.secret)")
 	acmeDir := fs.String("acme-directory", env("MC_ACME_DIRECTORY", ""), "ACME directory URL (default Let's Encrypt; staging: https://acme-staging-v02.api.letsencrypt.org/directory)")
+	keepEvents := fs.Int("keep-run-events", atoi(env("MC_KEEP_RUN_EVENTS", "7")), "days to keep the event log of finished runs (0 = forever); the runs themselves stay")
 	dyndns := fs.Bool("dyndns", env("MC_DYNDNS", "") == "on" || env("MC_DYNDNS", "") == "true", "keep the domain's A record pointed at this connection's public IPv4 (IONOS)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `Usage:
@@ -80,6 +91,7 @@ Options:
 		}
 	}
 	s.ACMEEmail, s.CertFile, s.KeyFile, s.TLSAddr = *email, *cert, *key, *tlsAddr
+	s.KeepRunEvents = time.Duration(*keepEvents) * 24 * time.Hour
 	s.DNSProvider, s.DNSAPIKey, s.ACMEDirectory, s.DynDNS = strings.ToLower(*dnsProv), *dnsKey, *acmeDir, *dyndns
 	if (*cert == "") != (*key == "") {
 		log.Fatal("--tls-cert and --tls-key must be given together")

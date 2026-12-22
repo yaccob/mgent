@@ -1543,6 +1543,7 @@ function runView(id) {
       renderHeader();
       if (run.prompt) logEl.appendChild(h("details", { class: "ev tool", "data-kind": "tool" }, h("summary", null, h("span", { class: "tname" }, "📋 assignment prompt")), h("pre", null, run.prompt)));
       await loadEvents();
+      if (run.events_pruned) logEl.appendChild(h("div", { class: "ev sys" }, "The event log of this run was deleted after the retention period (--keep-run-events)."));
       logEl.scrollTop = logEl.scrollHeight;
       renderSide();
     },

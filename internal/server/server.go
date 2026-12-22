@@ -44,6 +44,8 @@ type Server struct {
 	ACMEDirectory string // default: Let's Encrypt production
 	DynDNS        bool   // keep the domains' A records at our public IP
 
+	KeepRunEvents time.Duration // the events of runs that ended longer ago are deleted (0 = never)
+
 	db  *sql.DB
 	hub *hub
 
@@ -147,6 +149,7 @@ func (s *Server) Run() error {
 	go s.ghLoop()
 	go s.maintenanceLoop()
 	go s.updateCheckLoop()
+	go s.runEventsLoop()
 	mux := http.NewServeMux()
 	s.routes(mux)
 	handler := logMiddleware(s.authMiddleware(mux))

@@ -57,6 +57,7 @@ Open `http://<nas>:8090` (LAN) or `https://<your domain>`. The first start print
 | `--acme-email` / `MC_ACME_EMAIL` | – | Contact address for Let's Encrypt |
 | `MC_ADMIN_USER`, `MC_ADMIN_PASSWORD` | `admin`, random | First account, created only when there are no users |
 | `--data` / `MC_DATA` | `./data` | Repositories, LFS objects, database, certificates |
+| `--keep-run-events` / `MC_KEEP_RUN_EVENTS` | `7` | Days to keep the event log of finished runs (`0` keeps it forever). The runs, their assignments and results stay |
 | `MC_UPDATE_REPO` | `infernitytech/mgent` | GitHub repo checked for new releases (`off` disables) |
 
 `mgent-server reset-password [user]` sets a new random password.

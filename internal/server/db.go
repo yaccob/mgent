@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions(
 `
 
 func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(on)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=auto_vacuum(incremental)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(on)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +157,7 @@ func openDB(path string) (*sql.DB, error) {
 		`ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE nodes ADD COLUMN backend_limits TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE nodes ADD COLUMN backend_usage TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE runs ADD COLUMN events_pruned INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return nil, fmt.Errorf("migration %q: %w", m, err)
@@ -380,9 +381,11 @@ type Run struct {
 	Model       string    `json:"model"`              // the model the session actually runs (from its init event)
 	Backend     string    `json:"backend"`            // agent CLI it runs on ("" = claude)
 	Stopping    bool      `json:"stopping,omitempty"` // still running, but its issue has moved on: being cancelled
+
+	EventsPruned bool `json:"events_pruned,omitempty"` // its events were deleted after the retention (KeepRunEvents)
 }
 
-const runSelect = `SELECT r.id,r.project_id,r.issue_id,r.node_id,r.kind,r.status,r.prompt,r.started_at,r.ended_at,r.session_id,r.cost_usd,r.result,r.error,r.completed,r.verdict,r.gpus,r.model,r.backend,
+const runSelect = `SELECT r.id,r.project_id,r.issue_id,r.node_id,r.kind,r.status,r.prompt,r.started_at,r.ended_at,r.session_id,r.cost_usd,r.result,r.error,r.completed,r.verdict,r.gpus,r.model,r.backend,r.events_pruned,
  COALESCE(n.name,''),COALESCE(i.number,0),COALESCE(i.title,''),COALESCE(p.slug,'')
  FROM runs r LEFT JOIN nodes n ON n.id=r.node_id LEFT JOIN issues i ON i.id=r.issue_id LEFT JOIN projects p ON p.id=r.project_id `
 
@@ -390,7 +393,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	x := &Run{}
 	var gpus string
 	err := r.Scan(&x.ID, &x.ProjectID, &x.IssueID, &x.NodeID, &x.Kind, &x.Status, &x.Prompt, &x.StartedAt, &x.EndedAt, &x.SessionID,
-		&x.CostUSD, &x.Result, &x.Error, &x.Completed, &x.Verdict, &gpus, &x.Model, &x.Backend, &x.NodeName, &x.IssueNumber, &x.IssueTitle, &x.ProjectSlug)
+		&x.CostUSD, &x.Result, &x.Error, &x.Completed, &x.Verdict, &gpus, &x.Model, &x.Backend, &x.EventsPruned, &x.NodeName, &x.IssueNumber, &x.IssueTitle, &x.ProjectSlug)
 	json.Unmarshal([]byte(gpus), &x.GPUs)
 	return x, err
 }
